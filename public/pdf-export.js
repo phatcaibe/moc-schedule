@@ -6,12 +6,15 @@ import { calendarDate, colors, dateBounds, fullDate, monday, schedule, shortDate
 const MARGIN = 32;
 const TABLE_HEADER = 37;
 const DATE_COLUMN_WIDTH = 62;
+const DURATION_COLUMN_WIDTH = 55;
+const MILESTONE_RADIUS = 6;
+const TIMELINE_GUTTER = MILESTONE_RADIUS + 4;
 
 const labels = {
   vi: {
     report: 'LỊCH TRÌNH DỰ ÁN', documentTitle: 'Lịch trình dự án', client: 'Khách hàng',
     author: 'Người lập lịch', company: 'Công ty', dates: 'Thời gian', empty: 'Chưa có lịch',
-    task: 'Công việc', start: 'Bắt đầu', finish: 'Kết thúc', progress: 'Tiến độ',
+    task: 'Công việc', start: 'Bắt đầu', finish: 'Kết thúc', duration: 'Thời lượng', progress: 'Tiến độ',
     gantt: 'Biểu đồ Gantt', done: 'Hoàn thành',
     active: 'Đang thực hiện', todo: 'Chưa bắt đầu', milestone: 'Cột mốc', today: 'Hôm nay',
     link: 'Phụ thuộc', continued: 'Liên kết sang trang', from: 'Từ', exported: 'Ngày xuất', page: 'Trang',
@@ -19,7 +22,7 @@ const labels = {
   en: {
     report: 'PROJECT SCHEDULE', documentTitle: 'Project schedule', client: 'Client',
     author: 'Scheduled by', company: 'Company', dates: 'Schedule dates', empty: 'No tasks scheduled',
-    task: 'Task', start: 'Start', finish: 'Finish', progress: 'Progress',
+    task: 'Task', start: 'Start', finish: 'Finish', duration: 'Duration', progress: 'Progress',
     gantt: 'Gantt chart', done: 'Completed',
     active: 'In progress', todo: 'Not started', milestone: 'Milestone', today: 'Today',
     link: 'Dependency', continued: 'Cross-page dependency', from: 'From', exported: 'Exported', page: 'Page',
@@ -93,7 +96,7 @@ function pen(page, fonts) {
     },
     diamond(x, top, radius, fill, edge) {
       page.drawSvgPath(`M0 -${radius} L${radius} 0 L0 ${radius} L-${radius} 0 Z`, {
-        x, y: height - top, color: fill, borderColor: edge, borderWidth: edge ? .8 : 0,
+        x, y: height - top, color: fill, borderColor: edge, borderWidth: edge ? 1 : 0,
       });
     },
     arrowTip(x, top, fill) {
@@ -134,24 +137,28 @@ function makeLayout(paper, language, fonts) {
   const [height, width] = paper === 'A3' ? PageSizes.A3 : PageSizes.A4;
   const right = width - MARGIN;
   const body = right - MARGIN;
-  const taskWidth = Math.round(body * .23);
+  const taskWidth = Math.round(body * .21);
   const nameX = MARGIN + 29;
   const startX = nameX + taskWidth;
   const finishX = startX + DATE_COLUMN_WIDTH;
-  const progressX = finishX + DATE_COLUMN_WIDTH;
+  const durationX = finishX + DATE_COLUMN_WIDTH;
+  const progressX = durationX + DURATION_COLUMN_WIDTH;
   const ganttX = progressX + 68;
   const englishFull = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const englishShort = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' });
   const english = language === 'en';
   const date = english ? (day) => englishFull.format(calendarDate(day)) : fullDate;
   const short = english ? (day) => englishShort.format(calendarDate(day)) : shortDate;
+  const formatDuration = english
+    ? (days) => `${days} ${days === 1 ? 'day' : 'days'}`
+    : (days) => `${days} ngày`;
   const week = english ? short : (day) => {
     const value = calendarDate(day);
     return `${String(value.getUTCDate()).padStart(2, '0')} Thg ${value.getUTCMonth() + 1}`;
   };
   return {
-    width, height, right, body, taskWidth, nameX, startX, finishX, progressX, ganttX, fonts,
-    date, short, week, label: english ? labels.en : labels.vi,
+    width, height, right, body, taskWidth, nameX, startX, finishX, durationX, progressX, ganttX, fonts,
+    date, short, week, formatDuration, label: english ? labels.en : labels.vi,
   };
 }
 
@@ -259,11 +266,11 @@ function makeTimeline(bounds, layout, currentDay) {
   const start = monday(bounds.start);
   const end = monday(bounds.end) + 7;
   const span = end - start;
-  const dayWidth = (right - ganttX) / span;
+  const dayWidth = (right - ganttX - 2 * TIMELINE_GUTTER) / span;
   const daily = dayWidth >= 12;
   const step = daily ? 1 : Math.max(7, Math.ceil(43 / dayWidth / 7) * 7);
   const multipleYears = calendarDate(start).getUTCFullYear() !== calendarDate(end - 1).getUTCFullYear();
-  const x = (day) => ganttX + (day - start) * dayWidth;
+  const x = (day) => ganttX + TIMELINE_GUTTER + (day - start) * dayWidth;
   const ticks = [];
   const weeks = [];
   for (let day = start; day < end; day += step) {
@@ -290,12 +297,11 @@ function positionRows(rows, timeline, bodyTop) {
     if (row.task) {
       const { task } = row;
       const inset = Math.min(2.4, timeline.dayWidth * .13);
-      const radius = Math.min(4, timeline.dayWidth * .33);
       const left = timeline.x(task.start) + inset;
       const right = timeline.x(task.end + 1) - inset;
       const center = timeline.x(task.start + .5);
       result.bar = task.milestone
-        ? { start: center - radius, end: center + radius, center, radius, y }
+        ? { start: center - MILESTONE_RADIUS, end: center + MILESTONE_RADIUS, center, y }
         : { start: left, end: right, y };
       tasks.set(task.id, result);
     }
@@ -305,15 +311,16 @@ function positionRows(rows, timeline, bodyTop) {
 }
 
 function drawGrid(draw, layout, timeline, top, bottom) {
-  const { label, nameX, startX, finishX, progressX, ganttX, right, body, fonts } = layout;
+  const { label, nameX, startX, finishX, durationX, progressX, ganttX, right, body, fonts } = layout;
   const divider = top + 17;
   const bodyTop = top + TABLE_HEADER;
   draw.box(MARGIN, top, body, TABLE_HEADER, WASH);
   draw.text('#', MARGIN + 11, top + 14, { size: 8, bold: true, fill: MUTED });
   draw.text(label.task, nameX + 3, top + 14, { size: 8.5, bold: true, fill: MUTED });
-  const dateHeading = { size: 8.5, bold: true, fill: MUTED, align: 'center' };
-  draw.text(label.start, startX + DATE_COLUMN_WIDTH / 2, top + 14, dateHeading);
-  draw.text(label.finish, finishX + DATE_COLUMN_WIDTH / 2, top + 14, dateHeading);
+  const centeredHeading = { size: 8.5, bold: true, fill: MUTED, align: 'center' };
+  draw.text(label.start, startX + DATE_COLUMN_WIDTH / 2, top + 14, centeredHeading);
+  draw.text(label.finish, finishX + DATE_COLUMN_WIDTH / 2, top + 14, centeredHeading);
+  draw.text(label.duration, durationX + DURATION_COLUMN_WIDTH / 2, top + 14, centeredHeading);
   draw.text(label.progress, progressX + 8, top + 14, { size: 8.5, bold: true, fill: MUTED });
   if (!timeline.daily) {
     draw.text(label.gantt, ganttX + 7, top + 5, { size: 8.5, bold: true, fill: MUTED });
@@ -333,7 +340,7 @@ function drawGrid(draw, layout, timeline, top, bottom) {
     }
     draw.line(tick.left, divider, tick.left, bottom, .48, GRID);
   }
-  for (const x of [startX, finishX, progressX]) draw.line(x, top, x, bottom, .48, GRID);
+  for (const x of [startX, finishX, durationX, progressX]) draw.line(x, top, x, bottom, .48, GRID);
   draw.line(ganttX, divider, right, divider);
   draw.line(ganttX, top, ganttX, bottom);
   draw.line(MARGIN, top, right, top);
@@ -362,7 +369,7 @@ function drawPhase(draw, row, layout, timeline) {
 
 function drawTask(draw, row, layout, chart, numbering) {
   const { task, title, y, number, bar } = row;
-  const { nameX, startX, finishX, progressX, taskWidth, fonts, label, date } = layout;
+  const { nameX, startX, finishX, durationX, progressX, taskWidth, fonts, label, date, formatDuration } = layout;
   const iconX = nameX + 1;
   const titleX = nameX + 16;
   const crossPage = task.dependencies.filter((id) => !chart.tasks.has(id)).map((id) => `#${numbering.get(id)}`);
@@ -392,9 +399,10 @@ function drawTask(draw, row, layout, chart, numbering) {
     draw.text(note, titleX, titleTop + title.length * 10, { size: 7, fill: MUTED });
   }
 
-  const dateCell = { size: 8, fill: MUTED, align: 'center' };
-  draw.text(date(task.start), startX + DATE_COLUMN_WIDTH / 2, y - 3.6, dateCell);
-  draw.text(date(task.end), finishX + DATE_COLUMN_WIDTH / 2, y - 3.6, dateCell);
+  const centeredCell = { size: 8, fill: MUTED, align: 'center' };
+  draw.text(date(task.start), startX + DATE_COLUMN_WIDTH / 2, y - 3.6, centeredCell);
+  draw.text(date(task.end), finishX + DATE_COLUMN_WIDTH / 2, y - 3.6, centeredCell);
+  draw.text(formatDuration(task.milestone ? 0 : task.duration), durationX + DURATION_COLUMN_WIDTH / 2, y - 3.6, centeredCell);
 
   const done = task.progress === 100;
   const progress = done ? GREEN : ORANGE;
@@ -405,7 +413,7 @@ function drawTask(draw, row, layout, chart, numbering) {
   });
 
   if (task.milestone) {
-    draw.diamond(bar.center, y, bar.radius, done ? ORANGE : color('#fff8f2'), MILESTONE);
+    draw.diamond(bar.center, y, MILESTONE_RADIUS, done ? ORANGE : color('#fff8f2'), MILESTONE);
     return;
   }
   const width = bar.end - bar.start;
@@ -484,7 +492,7 @@ function drawLegend(draw, top, layout, hasContinuation) {
   if (hasContinuation) items.push([label.continued, 'continued']);
   let left = MARGIN;
   for (const [text, kind, fill] of items) {
-    if (kind === 'milestone') draw.diamond(left + 4, top + 2.5, 3, color('#fff8f2'), MILESTONE);
+    if (kind === 'milestone') draw.diamond(left + 4, top + 2.5, 4, color('#fff8f2'), MILESTONE);
     else if (kind === 'today') draw.line(left + 4, top - 1.8, left + 4, top + 6.8, .7, TODAY, [2, 1.5]);
     else if (kind === 'arrow' || kind === 'continued') drawArrow(draw, [[left, top + 2.5], [left + 9, top + 2.5]], kind === 'continued');
     else draw.box(left, top, 8, 5, fill);
