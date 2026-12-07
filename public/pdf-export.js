@@ -5,19 +5,22 @@ import { calendarDate, colors, dateBounds, fullDate, monday, schedule, shortDate
 
 const MARGIN = 32;
 const TABLE_HEADER = 37;
+const DATE_COLUMN_WIDTH = 62;
 
 const labels = {
   vi: {
     report: 'LỊCH TRÌNH DỰ ÁN', documentTitle: 'Lịch trình dự án', client: 'Khách hàng',
     author: 'Người lập lịch', company: 'Công ty', dates: 'Thời gian', empty: 'Chưa có lịch',
-    task: 'Công việc', progress: 'Tiến độ', gantt: 'Biểu đồ Gantt', done: 'Hoàn thành',
+    task: 'Công việc', start: 'Bắt đầu', finish: 'Kết thúc', progress: 'Tiến độ',
+    gantt: 'Biểu đồ Gantt', done: 'Hoàn thành',
     active: 'Đang thực hiện', todo: 'Chưa bắt đầu', milestone: 'Cột mốc', today: 'Hôm nay',
     link: 'Phụ thuộc', continued: 'Liên kết sang trang', from: 'Từ', exported: 'Ngày xuất', page: 'Trang',
   },
   en: {
     report: 'PROJECT SCHEDULE', documentTitle: 'Project schedule', client: 'Client',
     author: 'Scheduled by', company: 'Company', dates: 'Schedule dates', empty: 'No tasks scheduled',
-    task: 'Task', progress: 'Progress', gantt: 'Gantt chart', done: 'Completed',
+    task: 'Task', start: 'Start', finish: 'Finish', progress: 'Progress',
+    gantt: 'Gantt chart', done: 'Completed',
     active: 'In progress', todo: 'Not started', milestone: 'Milestone', today: 'Today',
     link: 'Dependency', continued: 'Cross-page dependency', from: 'From', exported: 'Exported', page: 'Page',
   },
@@ -131,9 +134,11 @@ function makeLayout(paper, language, fonts) {
   const [height, width] = paper === 'A3' ? PageSizes.A3 : PageSizes.A4;
   const right = width - MARGIN;
   const body = right - MARGIN;
-  const taskWidth = Math.round(body * .31);
+  const taskWidth = Math.round(body * .23);
   const nameX = MARGIN + 29;
-  const progressX = nameX + taskWidth;
+  const startX = nameX + taskWidth;
+  const finishX = startX + DATE_COLUMN_WIDTH;
+  const progressX = finishX + DATE_COLUMN_WIDTH;
   const ganttX = progressX + 68;
   const englishFull = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const englishShort = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' });
@@ -145,7 +150,7 @@ function makeLayout(paper, language, fonts) {
     return `${String(value.getUTCDate()).padStart(2, '0')} Thg ${value.getUTCMonth() + 1}`;
   };
   return {
-    width, height, right, body, taskWidth, nameX, progressX, ganttX, fonts,
+    width, height, right, body, taskWidth, nameX, startX, finishX, progressX, ganttX, fonts,
     date, short, week, label: english ? labels.en : labels.vi,
   };
 }
@@ -203,14 +208,13 @@ function makeFooter(details, layout, exportedOn) {
   };
 }
 
-function reportRows(project, tasks, layout, dateFormat) {
+function reportRows(project, tasks, layout) {
   const { fonts, taskWidth } = layout;
   const groups = new Map(project.phases.map((phase) => [phase.id, []]));
   tasks.forEach((task, index) => {
     const title = wrap(task.name, fonts.bold, 8.5, taskWidth - 29);
     groups.get(task.phase).push({
       task, number: index + 1, title,
-      dates: dateRange(task.start, task.end, dateFormat),
       height: 16 + title.length * 10,
     });
   });
@@ -273,7 +277,7 @@ function makeTimeline(bounds, layout, currentDay) {
     if (daily && date.getUTCDay() === 1) weeks.push({ day, x: left });
   }
   const currentX = currentDay >= start && currentDay < end ? x(currentDay + .5) : null;
-  return { ticks, weeks, x, dayWidth, daily, currentX, multipleYears };
+  return { ticks, weeks, x, dayWidth, daily, currentX };
 }
 
 function positionRows(rows, timeline, bodyTop) {
@@ -301,12 +305,15 @@ function positionRows(rows, timeline, bodyTop) {
 }
 
 function drawGrid(draw, layout, timeline, top, bottom) {
-  const { label, nameX, progressX, ganttX, right, body, fonts } = layout;
+  const { label, nameX, startX, finishX, progressX, ganttX, right, body, fonts } = layout;
   const divider = top + 17;
   const bodyTop = top + TABLE_HEADER;
   draw.box(MARGIN, top, body, TABLE_HEADER, WASH);
   draw.text('#', MARGIN + 11, top + 14, { size: 8, bold: true, fill: MUTED });
   draw.text(label.task, nameX + 3, top + 14, { size: 8.5, bold: true, fill: MUTED });
+  const dateHeading = { size: 8.5, bold: true, fill: MUTED, align: 'center' };
+  draw.text(label.start, startX + DATE_COLUMN_WIDTH / 2, top + 14, dateHeading);
+  draw.text(label.finish, finishX + DATE_COLUMN_WIDTH / 2, top + 14, dateHeading);
   draw.text(label.progress, progressX + 8, top + 14, { size: 8.5, bold: true, fill: MUTED });
   if (!timeline.daily) {
     draw.text(label.gantt, ganttX + 7, top + 5, { size: 8.5, bold: true, fill: MUTED });
@@ -326,6 +333,7 @@ function drawGrid(draw, layout, timeline, top, bottom) {
     }
     draw.line(tick.left, divider, tick.left, bottom, .48, GRID);
   }
+  for (const x of [startX, finishX, progressX]) draw.line(x, top, x, bottom, .48, GRID);
   draw.line(ganttX, divider, right, divider);
   draw.line(ganttX, top, ganttX, bottom);
   draw.line(MARGIN, top, right, top);
@@ -339,7 +347,7 @@ function drawPhase(draw, row, layout, timeline) {
   title.forEach((line, index) => draw.text(line, MARGIN + 21, top + 5 + index * 11, { size: 9, bold: true }));
   const lastLine = title.at(-1);
   const countX = MARGIN + 28 + layout.fonts.bold.widthOfTextAtSize(lastLine, 9);
-  if (countX < layout.progressX - 17) {
+  if (countX < layout.startX - 17) {
     draw.text(String(rows.length), countX, top + 6 + (title.length - 1) * 11, { size: 7, fill: MUTED });
   }
   if (bounds) {
@@ -353,24 +361,24 @@ function drawPhase(draw, row, layout, timeline) {
 }
 
 function drawTask(draw, row, layout, chart, numbering) {
-  const { task, top, title, y, dates, number, bar } = row;
-  const { nameX, progressX, taskWidth, fonts, label } = layout;
+  const { task, title, y, number, bar } = row;
+  const { nameX, startX, finishX, progressX, taskWidth, fonts, label, date } = layout;
   const iconX = nameX + 1;
   const titleX = nameX + 16;
-  draw.text(String(number), MARGIN + 13, top + 6, { size: 8, fill: MUTED, align: 'center' });
-  if (task.milestone) {
-    draw.diamond(iconX + 4, top + 10, 3.3, color('#fff8f2'), MILESTONE);
-  } else {
-    draw.box(iconX, top + 6, 8, 8, undefined, MUTED);
-    draw.line(iconX + 2, top + 9, iconX + 6, top + 9, .5, MUTED);
-    draw.line(iconX + 2, top + 11, iconX + 5, top + 11, .5, MUTED);
-  }
-  title.forEach((line, index) => draw.text(line, titleX, top + 5 + index * 10, { size: 8.5, bold: true }));
   const crossPage = task.dependencies.filter((id) => !chart.tasks.has(id)).map((id) => `#${numbering.get(id)}`);
-  let note = dates;
+  const titleTop = y - (title.length * 10 + (crossPage.length ? 8 : 0)) / 2 + 1;
+  draw.text(String(number), MARGIN + 13, y - 3.6, { size: 8, fill: MUTED, align: 'center' });
+  if (task.milestone) {
+    draw.diamond(iconX + 4, titleTop + 5, 3.3, color('#fff8f2'), MILESTONE);
+  } else {
+    draw.box(iconX, titleTop + 1, 8, 8, undefined, MUTED);
+    draw.line(iconX + 2, titleTop + 4, iconX + 6, titleTop + 4, .5, MUTED);
+    draw.line(iconX + 2, titleTop + 6, iconX + 5, titleTop + 6, .5, MUTED);
+  }
+  title.forEach((line, index) => draw.text(line, titleX, titleTop + index * 10, { size: 8.5, bold: true }));
   if (crossPage.length) {
     const limit = taskWidth - 25;
-    const prefix = `${dates}  ·  ${label.from} `;
+    const prefix = `${label.from} `;
     const visible = [];
     for (const id of crossPage) {
       const potential = [...visible, id].join(', ');
@@ -380,9 +388,13 @@ function drawTask(draw, row, layout, chart, numbering) {
       visible.push(id);
     }
     const remaining = crossPage.length - visible.length;
-    note = prefix + visible.join(', ') + (remaining ? ` +${remaining}` : '');
+    const note = prefix + visible.join(', ') + (remaining ? ` +${remaining}` : '');
+    draw.text(note, titleX, titleTop + title.length * 10, { size: 7, fill: MUTED });
   }
-  draw.text(note, titleX, top + 5 + title.length * 10, { size: 7, fill: MUTED });
+
+  const dateCell = { size: 8, fill: MUTED, align: 'center' };
+  draw.text(date(task.start), startX + DATE_COLUMN_WIDTH / 2, y - 3.6, dateCell);
+  draw.text(date(task.end), finishX + DATE_COLUMN_WIDTH / 2, y - 3.6, dateCell);
 
   const done = task.progress === 100;
   const progress = done ? GREEN : ORANGE;
@@ -499,7 +511,7 @@ export async function makeSchedulePdf(project, details, logoFile) {
   const timeline = makeTimeline(bounds, layout, exportedOn);
   const heading = makeHeading(project, details, layout, logo, bounds);
   const footer = makeFooter(details, layout, exportedOn);
-  const groups = reportRows(project, tasks, layout, timeline.multipleYears ? layout.date : layout.short);
+  const groups = reportRows(project, tasks, layout);
   const pages = paginate(groups, footer.tableLimit - heading.tableTop - TABLE_HEADER);
   const numbering = new Map(tasks.map((task, index) => [task.id, index + 1]));
   const successors = new Map(tasks.map((task) => [task.id, []]));
